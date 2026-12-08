@@ -1,0 +1,234 @@
+#!/bin/bash
+
+# Better Prompt engine: turns rough text into a polished prompt using the coding
+# agent Omarchy is configured with (`omarchy default agent`).
+#
+# Usage:
+#   better-prompt [options] [text...]
+#
+# Input comes from the arguments, else $BETTER_PROMPT_INPUT, else stdin.
+#
+# Options:
+#   -f, --facet <name>      polish | agent | blueprint | distill | amplify | interrogate
+#   -e, --english           Write the prompt in English, whatever the input language
+#   -r, --refine <request>  Revise a previous draft ($BETTER_PROMPT_PREVIOUS or --previous)
+#       --previous <text>   The previous draft to revise
+#       --clipboard         Read the clipboard, write the polished prompt back to it
+#       --stream            Emit one JSON-encoded text chunk per line (for the shell UI)
+#       --agent             Print the agent that would run and exit
+#       --facets            List the facets and exit
+#   -h, --help              Show this help
+#
+# Environment:
+#   BETTER_PROMPT_AGENT   Override the agent (claude, codex, gemini, opencode, ...)
+#   BETTER_PROMPT_MODEL   Model to pass to the agent, when it accepts one
+
+set -uo pipefail
+
+# The shell starts us with the session PATH, which may miss user-level installs.
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+
+ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+PROMPTS="$ROOT/prompts"
+FACETS=(polish agent blueprint distill amplify interrogate)
+
+facet=polish
+english=false
+refine=""
+previous=${BETTER_PROMPT_PREVIOUS:-}
+clipboard=false
+stream=false
+args=()
+
+die() {
+  echo "better-prompt: $*" >&2
+  exit 1
+}
+
+usage() {
+  sed -n '3,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while (($#)); do
+  case "$1" in
+    -f | --facet) facet=${2:?--facet needs a value}; shift 2 ;;
+    -e | --english) english=true; shift ;;
+    -r | --refine) refine=${2:?--refine needs a value}; shift 2 ;;
+    --previous) previous=${2:?--previous needs a value}; shift 2 ;;
+    --clipboard) clipboard=true; shift ;;
+    --stream) stream=true; shift ;;
+    --agent) agent_only=true; shift ;;
+    --facets) printf '%s\n' "${FACETS[@]}"; exit 0 ;;
+    -h | --help) usage; exit 0 ;;
+    --) shift; args+=("$@"); break ;;
+    -*) die "unknown option: $1" ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+
+[[ -f $PROMPTS/facets/$facet.md ]] || die "unknown facet '$facet' (try: ${FACETS[*]})"
+
+# --- agent -----------------------------------------------------------------
+
+resolve_agent() {
+  local agent=${BETTER_PROMPT_AGENT:-}
+  if [[ -z $agent ]] && command -v omarchy-default-agent &>/dev/null; then
+    agent=$(omarchy-default-agent 2>/dev/null)
+  fi
+  if [[ -z $agent ]]; then
+    for candidate in claude codex gemini opencode; do
+      if command -v "$candidate" &>/dev/null; then
+        agent=$candidate
+        break
+      fi
+    done
+  fi
+  echo "$agent"
+}
+
+agent=$(resolve_agent)
+
+if [[ ${agent_only:-false} == true ]]; then
+  [[ -n $agent ]] || exit 1
+  echo "$agent"
+  exit 0
+fi
+
+[[ -n $agent ]] || die "no AI agent found. Pick one with: omarchy default agent <name>"
+command -v "$agent" &>/dev/null || die "$agent is not installed. Pick another with: omarchy default agent <name>"
+
+# --- input -----------------------------------------------------------------
+
+if ((${#args[@]})); then
+  input="${args[*]}"
+elif [[ $clipboard == true ]]; then
+  input=$(wl-paste --no-newline --type text 2>/dev/null) || die "the clipboard has no text"
+elif [[ -n ${BETTER_PROMPT_INPUT:-} ]]; then
+  input=$BETTER_PROMPT_INPUT
+elif [[ ! -t 0 ]]; then
+  input=$(cat)
+else
+  usage >&2
+  exit 1
+fi
+
+[[ -n ${input//[[:space:]]/} ]] || die "nothing to cut: the text is empty"
+[[ -z $refine || -n $previous ]] || die "--refine needs the previous draft (--previous or \$BETTER_PROMPT_PREVIOUS)"
+
+# --- prompt ----------------------------------------------------------------
+
+system=$(cat "$PROMPTS/system.md")
+system+=$'\n\n'$(cat "$PROMPTS/facets/$facet.md")
+
+if [[ $english == true ]]; then
+  system+=$'\n\n## Language\n\nWrite the finished prompt in English, translating the author'"'"'s text if needed.'
+else
+  system+=$'\n\n## Language\n\nWrite the finished prompt in the same language as the author'"'"'s text.'
+fi
+
+message="<rough_text>"$'\n'"$input"$'\n'"</rough_text>"
+if [[ -n $refine ]]; then
+  message+=$'\n\n'"<previous_cut>"$'\n'"$previous"$'\n'"</previous_cut>"
+  message+=$'\n\n'"<revision_request>"$'\n'"$refine"$'\n'"</revision_request>"
+  message+=$'\n\n'"Revise the previous cut according to the revision request. Output the complete revised prompt and a fresh score line."
+else
+  message+=$'\n\n'"Cut this rough text into a polished prompt."
+fi
+
+combined="$system"$'\n\n---\n\n'"$message"
+
+# --- run -------------------------------------------------------------------
+
+# Agents run from an empty scratch directory so no project instructions
+# (CLAUDE.md, AGENTS.md, ...) leak into the cut.
+workdir=$(mktemp -d -t better-prompt.XXXXXX)
+cleanup() { rm -rf "$workdir"; }
+trap cleanup EXIT
+cd "$workdir" || die "cannot enter $workdir"
+
+model_args() {
+  [[ -n ${BETTER_PROMPT_MODEL:-} ]] && printf '%s\n' --model "$BETTER_PROMPT_MODEL"
+}
+
+# Each runner prints the answer as JSON-encoded text chunks, one per line.
+run_claude() {
+  local model=()
+  mapfile -t model < <(model_args)
+  printf '%s' "$message" | claude -p \
+    --system-prompt "$system" \
+    --tools "" \
+    --strict-mcp-config \
+    --disable-slash-commands \
+    --no-session-persistence \
+    --output-format stream-json --verbose --include-partial-messages \
+    "${model[@]}" |
+    jq --unbuffered -c '
+      if .type == "stream_event" and .event.type == "content_block_delta" and .event.delta.type == "text_delta"
+      then .event.delta.text
+      elif .type == "result" and .is_error == true
+      then ((.result // "the agent failed") + "\n" | halt_error(1))
+      else empty end'
+}
+
+# Agents without a streaming JSON mode: print their plain answer, re-encoded
+# line by line so the shell still sees it arrive.
+plain_lines() {
+  jq --unbuffered -R -c '. + "\n"'
+}
+
+run_plain() {
+  local model=()
+  mapfile -t model < <(model_args)
+  case "$agent" in
+    codex) codex exec --skip-git-repo-check --sandbox read-only "${model[@]}" "$combined" 2>/dev/null ;;
+    gemini) gemini "${model[@]}" -p "$combined" ;;
+    opencode) opencode run "${model[@]}" "$combined" ;;
+    crush) crush run "$combined" ;;
+    pi | omp) "$agent" -p "$combined" ;;
+    cursor-agent) cursor-agent -p "$combined" ;;
+    copilot) copilot -p "$combined" ;;
+    grok) grok -p "$combined" ;;
+    *) die "$agent has no headless mode Better Prompt knows. Set BETTER_PROMPT_AGENT=claude (or codex, gemini, opencode)" ;;
+  esac | plain_lines
+}
+
+run_agent() {
+  if [[ $agent == claude ]]; then run_claude; else run_plain; fi
+}
+
+# Run in the background and wait, so a TERM from the shell (cancel) runs the
+# trap immediately and takes the agent down with us.
+on_term() {
+  pkill -TERM -P $$ 2>/dev/null
+  exit 143
+}
+trap on_term TERM INT
+
+if [[ $stream == true ]]; then
+  run_agent &
+  wait $!
+  exit $?
+fi
+
+# Plain modes: collect the answer, split off the score line.
+run_agent >"$workdir/chunks" &
+wait $! || exit $?
+
+output=$(jq -j . "$workdir/chunks")
+score=$(grep -E '^::facet ' <<<"$output" | tail -n 1)
+prompt=$(grep -vE '^::facet ' <<<"$output")
+
+[[ -n ${prompt//[[:space:]]/} ]] || die "the agent returned nothing"
+
+if [[ $clipboard == true ]]; then
+  printf '%s' "$prompt" | wl-copy
+  summary="Polished prompt copied to the clipboard"
+  if [[ $score =~ ^::facet\ +([0-9]+)\ *(->|→)\ *([0-9]+)\ *\|\ *(.*)$ ]]; then
+    summary="${BASH_REMATCH[1]} → ${BASH_REMATCH[3]} · ${BASH_REMATCH[4]}"
+  fi
+  notify-send -a "Better Prompt" -i edit-paste "    Prompt polished" "$summary" 2>/dev/null || true
+fi
+
+printf '%s\n' "$prompt"
+[[ -n $score && -t 1 ]] && printf '\n\033[2m%s\033[0m\n' "${score#::facet }" >&2
+exit 0
