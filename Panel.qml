@@ -200,6 +200,14 @@ Panel {
     return false
   }
 
+  // Picking a facet assigns facetIndex and breaks its binding, so edits that
+  // arrive through shell.json (`omarchy bar set`) are applied here instead.
+  onSettingsChanged: {
+    var index = Model.facetIndex(setting("facet", "polish"))
+    if (index >= 0) facetIndex = index
+    english = setting("english", false) === true
+  }
+
   onOpenedChanged: {
     if (!opened) return
     unseen = false
