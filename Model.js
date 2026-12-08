@@ -4,25 +4,25 @@
 
 // Nerd Font glyphs, kept as escapes so editors and fonts can't mangle them.
 var glyphs = {
-  bar: "",      // magic wand
-  paste: "",
-  clear: "",
-  english: "",  // language
-  stop: "",
-  copy: "",
-  check: "",
-  reuse: ""
+  bar: "\uf0d0",      // magic wand
+  paste: "\uf0ea",
+  clear: "\uf00d",
+  english: "\uf1ab",  // language
+  stop: "\uf04d",
+  copy: "\uf0c5",
+  check: "\uf00c",
+  reuse: "\uf01e"
 }
 
 // Built-in facets, used until the engine reports the full list (which adds
 // the user's own from ~/.config/better-prompt/facets).
 var facets = [
-  { id: "polish", name: "Polish", glyph: "", hint: "Balanced everyday upgrade" },
-  { id: "agent", name: "Agent", glyph: "", hint: "Brief for a coding agent: goal, context, done-when" },
-  { id: "blueprint", name: "Blueprint", glyph: "", hint: "Fully structured with XML tags" },
-  { id: "distill", name: "Distill", glyph: "", hint: "Shortest prompt that still nails it" },
-  { id: "amplify", name: "Amplify", glyph: "", hint: "Ambitious and rich, for creative work" },
-  { id: "interrogate", name: "Interrogate", glyph: "", hint: "Questions to answer, plus a prompt with blanks" }
+  { id: "polish", name: "Polish", glyph: "\uf005", hint: "Balanced everyday upgrade" },
+  { id: "agent", name: "Agent", glyph: "\uf121", hint: "Brief for a coding agent: goal, context, done-when" },
+  { id: "blueprint", name: "Blueprint", glyph: "\uf0e8", hint: "Fully structured with XML tags" },
+  { id: "distill", name: "Distill", glyph: "\uf0b0", hint: "Shortest prompt that still nails it" },
+  { id: "amplify", name: "Amplify", glyph: "\uf0e7", hint: "Ambitious and rich, for creative work" },
+  { id: "interrogate", name: "Interrogate", glyph: "\uf128", hint: "Questions to answer, plus a prompt with blanks" }
 ]
 
 var customGlyph = "\uf0eb" // lightbulb
