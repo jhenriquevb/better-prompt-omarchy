@@ -4,6 +4,10 @@ Turn rough text into polished AI prompts, right from the [Omarchy](https://omarc
 
 Paste a half-formed idea, a messy prompt, or a voice-note ramble. Better Prompt sends it to the coding agent Omarchy already uses (`omarchy default agent`) and hands back a prompt that a model can run well on the first try. It also shows a before/after score and a short note on what changed.
 
+<p align="center">
+  <img src="docs/demo.gif" width="720" alt="Better Prompt turning a vague bug report into a structured brief for a coding agent">
+</p>
+
 - **Uses the agent you already have.** Claude Code is tested. Codex, Gemini, OpenCode, Crush, Pi, Cursor, Copilot and Grok work through their headless modes. You don't need extra API keys.
 - **Six facets** for different jobs, plus any you write yourself (see below).
 - **History.** Your last 50 results are saved on your machine. Press `Ctrl+H` to open one again.
@@ -49,6 +53,10 @@ Inside the panel:
 | `Ctrl+R` | Move the result back into the input for another pass |
 | `Esc` | Close. A run in progress keeps going, and the icon lights up when it finishes. |
 
+<p align="center">
+  <img src="docs/result.png" width="560" alt="A finished Agent prompt with its before/after score, the note on what changed, and the refine field">
+</p>
+
 ### Facets
 
 | # | Facet | Best for |
@@ -83,6 +91,10 @@ The frontmatter is optional. `name` and `hint` set the label and the tooltip, an
 ### History
 
 Each result is saved to `~/.local/state/better-prompt/history.jsonl` together with its input, facet and score. Only the newest 50 are kept, and nothing leaves your machine. You can clear it from the history view or with `bin/better-prompt --clear-history`. To stop saving results, set `BETTER_PROMPT_HISTORY=0`.
+
+<p align="center">
+  <img src="docs/history.png" width="560" alt="The history view listing past results, with a custom Commit facet next to the built-in ones">
+</p>
 
 ### Keybinding
 
