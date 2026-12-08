@@ -18,11 +18,14 @@
 #       --stream            Emit one JSON-encoded text chunk per line (for the shell UI)
 #       --agent             Print the agent that would run and exit
 #       --facets            List the facets and exit (--json for name and hint too)
+#       --history           Print past results as a JSON array, newest first
+#       --clear-history     Forget every past result
 #   -h, --help              Show this help
 #
 # Environment:
 #   BETTER_PROMPT_AGENT   Override the agent (claude, codex, gemini, opencode, ...)
 #   BETTER_PROMPT_MODEL   Model to pass to the agent, when it accepts one
+#   BETTER_PROMPT_HISTORY Set to 0 to stop saving results to the history
 #
 # Facets:
 #   Drop a Markdown file in ~/.config/better-prompt/facets/<id>.md to add a
@@ -46,6 +49,8 @@ ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 PROMPTS="$ROOT/prompts"
 USER_FACETS="${XDG_CONFIG_HOME:-$HOME/.config}/better-prompt/facets"
 BUILTIN_FACETS=(polish agent blueprint distill amplify interrogate)
+HISTORY_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/better-prompt/history.jsonl"
+HISTORY_LIMIT=50
 
 facet=polish
 english=false
@@ -75,12 +80,58 @@ while (($#)); do
     --agent) agent_only=true; shift ;;
     --facets) list_facets=true; shift ;;
     --json) json=true; shift ;;
+    --history) show_history=true; shift ;;
+    --clear-history) rm -f "$HISTORY_FILE"; exit 0 ;;
     -h | --help) usage; exit 0 ;;
     --) shift; args+=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *) args+=("$1"); shift ;;
   esac
 done
+
+# --- history ---------------------------------------------------------------
+
+if [[ ${show_history:-false} == true ]]; then
+  if [[ -s $HISTORY_FILE ]]; then
+    jq -cs 'reverse' "$HISTORY_FILE" 2>/dev/null || echo "[]"
+  else
+    echo "[]"
+  fi
+  exit 0
+fi
+
+# Appends one finished result and keeps only the newest HISTORY_LIMIT. The
+# score line is parsed here so readers get plain fields.
+save_history() {
+  local output=$1 entry
+  [[ ${BETTER_PROMPT_HISTORY:-1} != 0 ]] || return 0
+
+  entry=$(jq -cn \
+    --arg input "$input" --arg facet "$facet" --arg refine "$refine" --arg output "$output" \
+    --argjson english "$english" '
+    ($output | split("\n")) as $lines
+    | ([$lines[] | select(test("^::facet "))] | last) as $line
+    | {
+        time: (now | floor),
+        facet: $facet,
+        english: $english,
+        refine: $refine,
+        input: $input,
+        prompt: ([$lines[] | select(test("^::facet ") | not)] | join("\n") | sub("^\\s+"; "") | sub("\\s+$"; "")),
+        score: (if $line == null then null else
+          ([$line | capture("^::facet\\s+(?<before>\\d+)\\s*(->|→)\\s*(?<after>\\d+)\\s*(\\|\\s*(?<note>.*))?$")]
+           | if length == 0 then null
+             else .[0] | {before: (.before | tonumber), after: (.after | tonumber), note: (.note // "")} end)
+        end)
+      }
+    | select(.prompt != "")') || return 0
+  [[ -n $entry ]] || return 0
+
+  mkdir -p "$(dirname "$HISTORY_FILE")"
+  printf '%s\n' "$entry" >>"$HISTORY_FILE"
+  local trimmed="$HISTORY_FILE.tmp.$$"
+  tail -n "$HISTORY_LIMIT" "$HISTORY_FILE" >"$trimmed" && mv "$trimmed" "$HISTORY_FILE"
+}
 
 # --- facets ----------------------------------------------------------------
 
@@ -320,9 +371,12 @@ on_term() {
 trap on_term TERM INT
 
 if [[ $stream == true ]]; then
-  run_agent &
+  # Stream to the shell and keep a copy for the history.
+  { run_agent; echo $? >"$workdir/status"; } | tee "$workdir/chunks" &
   wait $!
-  exit $?
+  status=$(cat "$workdir/status" 2>/dev/null || echo 1)
+  ((status == 0)) && save_history "$(jq -j . "$workdir/chunks")"
+  exit "$status"
 fi
 
 # Plain modes: collect the answer, split off the score line.
@@ -334,6 +388,7 @@ score=$(grep -E '^::facet ' <<<"$output" | tail -n 1)
 prompt=$(grep -vE '^::facet ' <<<"$output")
 
 [[ -n ${prompt//[[:space:]]/} ]] || die "the agent returned nothing"
+save_history "$output"
 
 if [[ $clipboard == true ]]; then
   printf '%s' "$prompt" | wl-copy
