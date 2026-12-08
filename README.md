@@ -5,7 +5,8 @@ Turn rough text into polished AI prompts, right from the [Omarchy](https://omarc
 Paste a half-formed idea, a messy prompt, or a voice-note ramble. Better Prompt sends it to the coding agent Omarchy already uses (`omarchy default agent`) and hands back a prompt that a model can run well on the first try. It also shows a before/after score and a short note on what changed.
 
 - **Uses the agent you already have.** Claude Code is tested. Codex, Gemini, OpenCode, Crush, Pi, Cursor, Copilot and Grok work through their headless modes. You don't need extra API keys.
-- **Six facets** for different jobs (see below).
+- **Six facets** for different jobs, plus any you write yourself (see below).
+- **History.** Your last 50 results are saved on your machine. Press `Ctrl+H` to open one again.
 - **Refine loop.** Ask for changes like "shorter", "add examples" or "aim it at Codex" and it revises its last result.
 - **Clipboard mode.** Right-click the icon and your clipboard is replaced with the improved version. A notification tells you when it's done.
 - **Native look.** Built with the Omarchy shell's own components, so it follows your theme, fonts and keyboard-panel conventions.
@@ -42,7 +43,8 @@ Inside the panel:
 |---|---|
 | `Ctrl+Enter` | Improve the text, or apply the refine request if you typed one. Press again to stop. |
 | `Ctrl+Y` | Copy the result and close |
-| `Ctrl+1` … `Ctrl+6` | Choose a facet |
+| `Ctrl+1` … `Ctrl+9` | Choose a facet |
+| `Ctrl+H` | Open the history (`↑`/`↓` to choose, `Enter` to restore, `Esc` to go back) |
 | `Ctrl+E` | Turn "always write in English" on or off |
 | `Ctrl+R` | Move the result back into the input for another pass |
 | `Esc` | Close. A run in progress keeps going, and the icon lights up when it finishes. |
@@ -59,6 +61,28 @@ Inside the panel:
 | 6 | **Interrogate** | Vague requests. Lists the questions you should answer first, plus a prompt with blanks for the answers. |
 
 Missing details are never made up. They show up as placeholders like `[TARGET AUDIENCE]` for you to fill in.
+
+### Your own facets
+
+A facet is a Markdown file of instructions. To add your own, put it in `~/.config/better-prompt/facets/<id>.md`. It appears in the panel the next time you open it:
+
+```markdown
+---
+name: Commit
+hint: One conventional commit message
+---
+
+## Facet: Commit
+
+Cut the text into a prompt that asks for a single Conventional Commits
+message (type, optional scope, imperative subject, no body).
+```
+
+The frontmatter is optional. `name` and `hint` set the label and the tooltip, and `glyph` picks a Nerd Font icon (custom facets get a lightbulb by default). A file named like a built-in facet, for example `distill.md`, replaces it. Run `bin/better-prompt --facets` to see the full list.
+
+### History
+
+Each result is saved to `~/.local/state/better-prompt/history.jsonl` together with its input, facet and score. Only the newest 50 are kept, and nothing leaves your machine. You can clear it from the history view or with `bin/better-prompt --clear-history`. To stop saving results, set `BETTER_PROMPT_HISTORY=0`.
 
 ### Keybinding
 
@@ -86,6 +110,15 @@ Environment overrides for the engine:
 |---|---|
 | `BETTER_PROMPT_AGENT` | Use a specific agent instead of Omarchy's default |
 | `BETTER_PROMPT_MODEL` | Pass `--model` to the agent, for example `haiku` to get faster results |
+| `BETTER_PROMPT_HISTORY` | Set to `0` to stop saving results |
+
+## Troubleshooting
+
+If something goes wrong, the panel tells you what to do in plain words instead of showing the agent's raw output:
+
+- **"claude is not signed in"**: run `claude` in a terminal once and sign in. For other agents the message names the right command, such as `codex login`.
+- **"hit its usage limit"**: your plan's limit was reached. The message includes the agent's own note about when it resets.
+- **"could not reach its servers"**: check your connection.
 
 ## Command line
 
@@ -104,9 +137,9 @@ Run `bin/better-prompt --help` to see every option.
 
 ```
 Panel.qml        bar icon + panel (Omarchy shell / Quickshell)
-Model.js         facet catalog and score line parser
-bin/better-prompt  engine: picks the agent, builds the prompt, streams the answer
-prompts/         the instructions: system.md plus one file per facet
+Model.js         facet list, score line and history helpers
+bin/better-prompt  engine: picks the agent, builds the prompt, runs it, saves the history
+prompts/         the instructions: system.md plus one file per built-in facet
 ```
 
 For Claude Code, the engine runs `claude -p` with its own system prompt, with no tools, no MCP servers and no saved session. It runs from an empty temporary directory so that no project `CLAUDE.md` gets mixed in. Text comes back as JSON chunks, one per line. The panel collects them while placeholder lines pulse, then shows the finished prompt all at once.
