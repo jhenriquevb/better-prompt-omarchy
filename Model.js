@@ -11,7 +11,9 @@ var glyphs = {
   stop: "\uf04d",
   copy: "\uf0c5",
   check: "\uf00c",
-  reuse: "\uf01e"
+  reuse: "\uf01e",
+  history: "\uf1da",
+  trash: "\uf1f8"
 }
 
 // Built-in facets, used until the engine reports the full list (which adds
@@ -112,4 +114,45 @@ function cleanError(text) {
     .map(function(line) { return line.replace(/^better-prompt:\s*/, "").replace(/^jq: error \(at [^)]*\):\s*/, "") })
     .slice(-3)
     .join("\n")
+}
+
+// "just now", "5m ago", "3h ago", "2d ago", then a short date.
+function timeAgo(seconds, nowMs) {
+  var diff = Math.max(0, Math.floor((nowMs / 1000) - Number(seconds || 0)))
+  if (diff < 60) return "just now"
+  if (diff < 3600) return Math.floor(diff / 60) + "m ago"
+  if (diff < 86400) return Math.floor(diff / 3600) + "h ago"
+  if (diff < 7 * 86400) return Math.floor(diff / 86400) + "d ago"
+  var date = new Date(Number(seconds) * 1000)
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  return months[date.getMonth()] + " " + date.getDate()
+}
+
+// The first non-blank line of a history entry's input, for the list.
+function historyTitle(entry) {
+  var lines = String((entry && entry.input) || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim()
+    if (line !== "") return line
+  }
+  return "(empty)"
+}
+
+// Rebuilds the agent's raw answer from a history entry so the panel can
+// render it exactly like a fresh result, score meter included.
+function historyOutput(entry) {
+  var text = String((entry && entry.prompt) || "")
+  var score = entry ? entry.score : null
+  if (score && score.before !== undefined && score.after !== undefined)
+    text += "\n\n::facet " + score.before + " -> " + score.after + (score.note ? " | " + score.note : "")
+  return text
+}
+
+function parseHistory(raw) {
+  try {
+    var list = JSON.parse(String(raw || ""))
+    return Array.isArray(list) ? list.filter(function(entry) { return entry && entry.prompt }) : []
+  } catch (e) {
+    return []
+  }
 }

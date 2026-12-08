@@ -45,12 +45,17 @@ Panel {
   property string stderrText: ""
   property bool copiedFlash: false
 
+  property var history: []
+  property bool showingHistory: false
+  property int historyCursor: 0
+  property real historyNow: Date.now()
+
   readonly property bool running: cutProc.running
   readonly property bool quickRunning: quickProc.running
   readonly property bool busy: running || quickRunning
   readonly property var cut: Model.parseCut(output)
   readonly property bool hasResult: cut.prompt !== ""
-  readonly property bool showResult: hasResult || running || error !== ""
+  readonly property bool showResult: !showingHistory && (hasResult || running || error !== "")
 
   property int phraseIndex: 0
   readonly property string statusText: {
@@ -171,9 +176,69 @@ Panel {
     if (root.bar) root.bar.showTooltip(button, "Facet: " + facet.name)
   }
 
+  function openHistory() {
+    showingHistory = true
+    historyCursor = 0
+    historyNow = Date.now()
+    historyProc.running = false
+    historyProc.running = true
+    Qt.callLater(function() { if (root.showingHistory) historyList.forceActiveFocus() })
+  }
+
+  function closeHistory() {
+    showingHistory = false
+    inputArea.forceActiveFocus()
+  }
+
+  function toggleHistory() {
+    if (showingHistory) closeHistory()
+    else openHistory()
+  }
+
+  function moveHistoryCursor(delta) {
+    if (history.length === 0) return
+    historyCursor = Math.max(0, Math.min(history.length - 1, historyCursor + delta))
+    historyList.positionViewAtIndex(historyCursor, ListView.Contain)
+  }
+
+  function facetName(id) {
+    var index = Model.indexOfFacet(facets, id)
+    return index >= 0 ? facets[index].name : String(id || "")
+  }
+
+  function facetGlyph(id) {
+    var index = Model.indexOfFacet(facets, id)
+    return index >= 0 ? facets[index].glyph : Model.customGlyph
+  }
+
+  // Puts a past result back on the bench, ready to copy or refine.
+  function restoreHistory(index) {
+    var entry = history[index]
+    if (!entry || running) return
+    inputArea.text = entry.input || ""
+    sourceText = entry.input || ""
+    refining = String(entry.refine || "") !== ""
+    resultFacetName = facetName(entry.facet)
+    error = ""
+    output = Model.historyOutput(entry)
+    showingHistory = false
+    revealAnimation.restart()
+    inputArea.forceActiveFocus()
+  }
+
+  function clearHistory() {
+    Quickshell.execDetached(["bash", root.engine, "--clear-history"])
+    history = []
+    historyCursor = 0
+  }
+
   // Shortcuts shared by every editor in the panel. Returns true when handled.
   function handleKey(event) {
     var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+    if (event.key === Qt.Key_Escape && showingHistory) {
+      closeHistory()
+      return true
+    }
     if (event.key === Qt.Key_Escape) {
       close()
       return true
@@ -185,6 +250,10 @@ Panel {
     }
     if (event.key === Qt.Key_Y) {
       copyResult(true)
+      return true
+    }
+    if (event.key === Qt.Key_H) {
+      toggleHistory()
       return true
     }
     if (event.key === Qt.Key_E) {
@@ -310,6 +379,18 @@ Panel {
         inputArea.text = value
         inputArea.deselect()
         inputArea.cursorPosition = inputArea.length
+      }
+    }
+  }
+
+  Process {
+    id: historyProc
+    command: ["bash", root.engine, "--history"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.history = Model.parseHistory(text)
+        root.historyCursor = Math.min(root.historyCursor, Math.max(0, root.history.length - 1))
       }
     }
   }
@@ -519,7 +600,7 @@ Panel {
         Editor {
           id: inputEditor
           width: parent.width
-          height: root.showResult ? Style.space(96) : Style.space(180)
+          height: root.showResult || root.showingHistory ? Style.space(96) : Style.space(180)
           area: inputArea
 
           Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
@@ -558,8 +639,21 @@ Panel {
             onClicked: root.clearAll()
           }
 
+          Button {
+            id: historyButton
+            iconText: Model.glyphs.history
+            text: "History"
+            fontSize: Style.font.bodySmall
+            foreground: root.fg
+            fontFamily: root.fontFamily
+            bordered: true
+            active: root.showingHistory
+            tooltipText: "Past results  ·  Ctrl+H"
+            onClicked: root.toggleHistory()
+          }
+
           Item {
-            width: Math.max(0, actionRow.width - pasteButton.width - clearButton.width - englishButton.width - goButton.width - actionRow.spacing * 4)
+            width: Math.max(0, actionRow.width - pasteButton.width - clearButton.width - historyButton.width - englishButton.width - goButton.width - actionRow.spacing * 5)
             height: 1
           }
 
@@ -587,6 +681,164 @@ Panel {
             selected: true
             tooltipText: "Ctrl+Enter"
             onClicked: root.primaryAction()
+          }
+        }
+
+        // ---------- History ----------
+        Column {
+          visible: root.showingHistory
+          width: parent.width
+          spacing: Style.space(10)
+
+          PanelSeparator { foreground: root.fg }
+
+          Item {
+            width: parent.width
+            implicitHeight: Math.max(historyHeader.implicitHeight, clearHistoryButton.implicitHeight)
+
+            PanelSectionHeader {
+              id: historyHeader
+              anchors.verticalCenter: parent.verticalCenter
+              text: "HISTORY" + (root.history.length > 0 ? "  ·  " + root.history.length : "")
+              foreground: root.fg
+              fontFamily: root.fontFamily
+            }
+
+            Button {
+              id: clearHistoryButton
+              visible: root.history.length > 0
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: Model.glyphs.trash
+              text: "Clear history"
+              fontSize: Style.font.caption
+              foreground: root.fg
+              fontFamily: root.fontFamily
+              verticalPadding: Style.spacing.xs
+              onClicked: root.clearHistory()
+            }
+          }
+
+          Text {
+            visible: root.history.length === 0
+            width: parent.width
+            topPadding: Style.space(10)
+            bottomPadding: Style.space(10)
+            textFormat: Text.PlainText
+            text: "Nothing here yet. Every prompt you improve is kept here, on this machine only."
+            color: Qt.darker(root.fg, 1.5)
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+          }
+
+          ListView {
+            id: historyList
+            visible: root.history.length > 0
+            width: parent.width
+            height: Math.min(contentHeight, Style.space(340))
+            clip: true
+            spacing: Style.space(2)
+            model: root.history
+            boundsBehavior: Flickable.StopAtBounds
+
+            Keys.onPressed: function(event) {
+              if (event.key === Qt.Key_Down || event.text === "j") root.moveHistoryCursor(1)
+              else if (event.key === Qt.Key_Up || event.text === "k") root.moveHistoryCursor(-1)
+              else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ControlModifier)) root.restoreHistory(root.historyCursor)
+              else if (!root.handleKey(event)) return
+              event.accepted = true
+            }
+
+            delegate: Rectangle {
+              id: historyRow
+              required property var modelData
+              required property int index
+              readonly property bool current: index === root.historyCursor
+
+              width: historyList.width
+              height: historyText.implicitHeight + Style.space(14)
+              radius: Style.cornerRadius
+              color: current ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08) : "transparent"
+
+              Rectangle {
+                visible: historyRow.current
+                width: Style.space(2)
+                height: parent.height - Style.space(10)
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                color: Color.accent
+                radius: width / 2
+              }
+
+              Text {
+                id: historyGlyph
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.font.body * 1.4
+                textFormat: Text.PlainText
+                text: root.facetGlyph(historyRow.modelData.facet)
+                color: historyRow.current ? Color.accent : Qt.darker(root.fg, 1.4)
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+              }
+
+              Column {
+                id: historyText
+                anchors.left: historyGlyph.right
+                anchors.leftMargin: Style.space(8)
+                anchors.right: historyScore.left
+                anchors.rightMargin: Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(2)
+
+                Text {
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  text: Model.historyTitle(historyRow.modelData)
+                  color: root.fg
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  elide: Text.ElideRight
+                }
+
+                Text {
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  text: root.facetName(historyRow.modelData.facet)
+                    + (historyRow.modelData.refine ? " · refined" : "")
+                    + (historyRow.modelData.english ? " · EN" : "")
+                    + "  ·  " + Model.timeAgo(historyRow.modelData.time, root.historyNow)
+                  color: Qt.darker(root.fg, 1.6)
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                }
+              }
+
+              Text {
+                id: historyScore
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: historyRow.modelData.score ? historyRow.modelData.score.before + " → " + historyRow.modelData.score.after : ""
+                color: Qt.darker(root.fg, 1.3)
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: root.historyCursor = historyRow.index
+                onClicked: root.restoreHistory(historyRow.index)
+              }
+            }
           }
         }
 
@@ -777,7 +1029,9 @@ Panel {
         Text {
           width: parent.width
           textFormat: Text.PlainText
-          text: "ctrl+enter improve · ctrl+y copy & close · ctrl+1–" + root.shortcutFacets + " facet · ctrl+e english · esc close"
+          text: root.showingHistory
+            ? "↑↓ choose · enter restore · ctrl+h or esc back"
+            : "ctrl+enter improve · ctrl+y copy · ctrl+1–" + root.shortcutFacets + " facet · ctrl+e english · ctrl+h history"
           color: Qt.darker(root.fg, 1.8)
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
