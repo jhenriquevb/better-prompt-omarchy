@@ -24,11 +24,13 @@ Panel {
   manageIpc: false
 
   readonly property string engine: String(Qt.resolvedUrl("bin/better-prompt")).replace(/^file:\/\//, "")
-  readonly property var facets: Model.facets
+  // Built-ins until the engine reports the full list, custom facets included.
+  property var facets: Model.facets
 
-  property int facetIndex: Math.max(0, Model.facetIndex(setting("facet", "polish")))
+  property int facetIndex: Math.max(0, Model.indexOfFacet(Model.facets, setting("facet", "polish")))
   property bool english: setting("english", false) === true
-  readonly property var facet: facets[facetIndex]
+  readonly property var facet: facets[Math.min(facetIndex, facets.length - 1)]
+  readonly property int shortcutFacets: Math.min(facets.length, 9)
 
   property string agentName: ""
   property string output: ""
@@ -193,7 +195,7 @@ Panel {
       reuseResult()
       return true
     }
-    if (event.key >= Qt.Key_1 && event.key <= Qt.Key_1 + facets.length - 1) {
+    if (event.key >= Qt.Key_1 && event.key <= Qt.Key_1 + shortcutFacets - 1) {
       selectFacet(event.key - Qt.Key_1)
       return true
     }
@@ -203,15 +205,32 @@ Panel {
   // Picking a facet assigns facetIndex and breaks its binding, so edits that
   // arrive through shell.json (`omarchy bar set`) are applied here instead.
   onSettingsChanged: {
-    var index = Model.facetIndex(setting("facet", "polish"))
+    var index = Model.indexOfFacet(facets, setting("facet", "polish"))
     if (index >= 0) facetIndex = index
     english = setting("english", false) === true
   }
+
+  // Swaps in a fresh facet list, keeping the selection on the same facet id
+  // (or the configured one) even when facets were added or removed.
+  function applyFacets(list) {
+    var wanted = facet ? facet.id : setting("facet", "polish")
+    facets = list
+    var index = Model.indexOfFacet(list, wanted)
+    if (index < 0) index = Model.indexOfFacet(list, setting("facet", "polish"))
+    facetIndex = Math.max(0, index)
+  }
+
+  function reloadFacets() {
+    if (!facetsProc.running) facetsProc.running = true
+  }
+
+  Component.onCompleted: reloadFacets()
 
   onOpenedChanged: {
     if (!opened) return
     unseen = false
     agentProc.running = true
+    reloadFacets()
     Qt.callLater(function() {
       if (!root.opened) return
       inputArea.forceActiveFocus()
@@ -292,6 +311,15 @@ Panel {
         inputArea.deselect()
         inputArea.cursorPosition = inputArea.length
       }
+    }
+  }
+
+  Process {
+    id: facetsProc
+    command: ["bash", root.engine, "--facets", "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.applyFacets(Model.parseFacets(text))
     }
   }
 
@@ -455,10 +483,13 @@ Panel {
         // ---------- Facets ----------
         // Each chip keeps its natural width and only the leftover space is
         // shared, so a long name like "Interrogate" never overflows its cell.
-        RowLayout {
+        // Past six facets the chips wrap onto another row.
+        GridLayout {
           id: facetRow
           width: parent.width
-          spacing: Style.space(6)
+          columns: Math.min(root.facets.length, 6)
+          columnSpacing: Style.space(6)
+          rowSpacing: Style.space(6)
 
           Repeater {
             model: root.facets
@@ -478,7 +509,7 @@ Panel {
               horizontalPadding: Style.spacing.sm
               bordered: true
               active: root.facetIndex === index
-              tooltipText: modelData.hint + "  ·  Ctrl+" + (index + 1)
+              tooltipText: modelData.hint + (index < 9 ? "  ·  Ctrl+" + (index + 1) : "")
               onClicked: root.selectFacet(index)
             }
           }
@@ -746,7 +777,7 @@ Panel {
         Text {
           width: parent.width
           textFormat: Text.PlainText
-          text: "ctrl+enter improve · ctrl+y copy & close · ctrl+1–6 facet · ctrl+e english · esc close"
+          text: "ctrl+enter improve · ctrl+y copy & close · ctrl+1–" + root.shortcutFacets + " facet · ctrl+e english · esc close"
           color: Qt.darker(root.fg, 1.8)
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption

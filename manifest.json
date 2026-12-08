@@ -6,7 +6,9 @@
   "author": "jhenriquevb",
   "license": "MIT",
   "description": "Cut rough text into polished AI prompts with the coding agent Omarchy is configured with.",
-  "kinds": ["bar-widget"],
+  "kinds": [
+    "bar-widget"
+  ],
   "entryPoints": {
     "barWidget": "Panel.qml"
   },
@@ -14,7 +16,11 @@
     "displayName": "Better Prompt",
     "description": "Paste rough text, get a polished prompt. Left click opens the panel, right click polishes the clipboard in place.",
     "category": "AI",
-    "aliases": ["prompt", "prompts", "improve prompt"],
+    "aliases": [
+      "prompt",
+      "prompts",
+      "improve prompt"
+    ],
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
@@ -22,8 +28,19 @@
       "english": false
     },
     "schema": [
-      { "key": "facet", "type": "enum", "label": "Default facet", "options": ["polish", "agent", "blueprint", "distill", "amplify", "interrogate"], "defaultValue": "polish" },
-      { "key": "english", "type": "boolean", "label": "Always write prompts in English", "defaultValue": false }
+      {
+        "key": "facet",
+        "type": "string",
+        "label": "Default facet",
+        "defaultValue": "polish",
+        "description": "A built-in facet (polish, agent, blueprint, distill, amplify, interrogate) or the id of one of your own in ~/.config/better-prompt/facets."
+      },
+      {
+        "key": "english",
+        "type": "boolean",
+        "label": "Always write prompts in English",
+        "defaultValue": false
+      }
     ]
   }
 }

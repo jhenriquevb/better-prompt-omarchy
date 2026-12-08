@@ -14,6 +14,8 @@ var glyphs = {
   reuse: ""
 }
 
+// Built-in facets, used until the engine reports the full list (which adds
+// the user's own from ~/.config/better-prompt/facets).
 var facets = [
   { id: "polish", name: "Polish", glyph: "", hint: "Balanced everyday upgrade" },
   { id: "agent", name: "Agent", glyph: "", hint: "Brief for a coding agent: goal, context, done-when" },
@@ -22,6 +24,46 @@ var facets = [
   { id: "amplify", name: "Amplify", glyph: "", hint: "Ambitious and rich, for creative work" },
   { id: "interrogate", name: "Interrogate", glyph: "", hint: "Questions to answer, plus a prompt with blanks" }
 ]
+
+var customGlyph = "\uf0eb" // lightbulb
+
+function builtinFacet(id) {
+  for (var i = 0; i < facets.length; i++) {
+    if (facets[i].id === id) return facets[i]
+  }
+  return null
+}
+
+// Turns `better-prompt --facets --json` into the panel's facet list. Bad
+// output falls back to the built-ins so the panel always has something.
+function parseFacets(raw) {
+  var list
+  try { list = JSON.parse(String(raw || "")) } catch (e) { return facets }
+  if (!Array.isArray(list) || list.length === 0) return facets
+
+  var result = []
+  for (var i = 0; i < list.length; i++) {
+    var entry = list[i] || {}
+    var id = String(entry.id || "")
+    if (id === "") continue
+    var builtin = builtinFacet(id)
+    result.push({
+      id: id,
+      name: String(entry.name || (builtin ? builtin.name : id)),
+      glyph: String(entry.glyph || (builtin ? builtin.glyph : customGlyph)),
+      hint: String(entry.hint || (builtin ? builtin.hint : "Your own facet")),
+      custom: entry.custom === true
+    })
+  }
+  return result.length > 0 ? result : facets
+}
+
+function indexOfFacet(list, id) {
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === id) return i
+  }
+  return -1
+}
 
 var workingPhrases = [
   "Reading between the lines",
@@ -34,12 +76,6 @@ var workingPhrases = [
   "Polishing the edges"
 ]
 
-function facetIndex(id) {
-  for (var i = 0; i < facets.length; i++) {
-    if (facets[i].id === id) return i
-  }
-  return -1
-}
 
 var SCORE_LINE = /^::facet\s+(\d+)\s*(?:->|→)\s*(\d+)\s*(?:\|\s*(.*))?$/
 
