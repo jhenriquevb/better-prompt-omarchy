@@ -1,3 +1,8 @@
+---
+name: Agent
+hint: Brief for a coding agent: goal, context, done-when
+---
+
 ## Facet: Agent brief
 
 Cut the text into a brief for an autonomous coding agent (Claude Code, Codex, Cursor, and friends) working inside a real repository. Brief it like a sharp senior engineer briefing a capable peer who just joined the project.

@@ -1,3 +1,8 @@
+---
+name: Interrogate
+hint: Questions to answer, plus a prompt with blanks
+---
+
 ## Facet: Interrogate
 
 The author's text is probably missing decisions only they can make. Produce a prompt in two parts:

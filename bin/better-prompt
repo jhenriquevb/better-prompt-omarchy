@@ -9,19 +9,33 @@
 # Input comes from the arguments, else $BETTER_PROMPT_INPUT, else stdin.
 #
 # Options:
-#   -f, --facet <name>      polish | agent | blueprint | distill | amplify | interrogate
+#   -f, --facet <name>      polish | agent | blueprint | distill | amplify | interrogate,
+#                           or one of your own (see Facets below)
 #   -e, --english           Write the prompt in English, whatever the input language
 #   -r, --refine <request>  Revise a previous draft ($BETTER_PROMPT_PREVIOUS or --previous)
 #       --previous <text>   The previous draft to revise
 #       --clipboard         Read the clipboard, write the polished prompt back to it
 #       --stream            Emit one JSON-encoded text chunk per line (for the shell UI)
 #       --agent             Print the agent that would run and exit
-#       --facets            List the facets and exit
+#       --facets            List the facets and exit (--json for name and hint too)
 #   -h, --help              Show this help
 #
 # Environment:
 #   BETTER_PROMPT_AGENT   Override the agent (claude, codex, gemini, opencode, ...)
 #   BETTER_PROMPT_MODEL   Model to pass to the agent, when it accepts one
+#
+# Facets:
+#   Drop a Markdown file in ~/.config/better-prompt/facets/<id>.md to add a
+#   facet, or to replace a built-in one with the same id. Optional frontmatter
+#   sets how it appears in the panel:
+#
+#     ---
+#     name: Commit
+#     hint: Commit message from a diff summary
+#     glyph: 
+#     ---
+#     ## Facet: Commit
+#     Cut the text into ...
 
 set -uo pipefail
 
@@ -30,7 +44,8 @@ export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
 
 ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 PROMPTS="$ROOT/prompts"
-FACETS=(polish agent blueprint distill amplify interrogate)
+USER_FACETS="${XDG_CONFIG_HOME:-$HOME/.config}/better-prompt/facets"
+BUILTIN_FACETS=(polish agent blueprint distill amplify interrogate)
 
 facet=polish
 english=false
@@ -58,7 +73,8 @@ while (($#)); do
     --clipboard) clipboard=true; shift ;;
     --stream) stream=true; shift ;;
     --agent) agent_only=true; shift ;;
-    --facets) printf '%s\n' "${FACETS[@]}"; exit 0 ;;
+    --facets) list_facets=true; shift ;;
+    --json) json=true; shift ;;
     -h | --help) usage; exit 0 ;;
     --) shift; args+=("$@"); break ;;
     -*) die "unknown option: $1" ;;
@@ -66,7 +82,66 @@ while (($#)); do
   esac
 done
 
-[[ -f $PROMPTS/facets/$facet.md ]] || die "unknown facet '$facet' (try: ${FACETS[*]})"
+# --- facets ----------------------------------------------------------------
+
+# Built-ins first in their fixed order, then the user's own, alphabetically.
+facet_ids() {
+  local file id
+  printf '%s\n' "${BUILTIN_FACETS[@]}"
+  for file in "$USER_FACETS"/*.md; do
+    [[ -f $file ]] || continue
+    id=$(basename "$file" .md)
+    [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || continue
+    [[ " ${BUILTIN_FACETS[*]} " == *" $id "* ]] || echo "$id"
+  done
+}
+
+# The user's file wins over the built-in one with the same id.
+facet_file() {
+  local id=$1
+  [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || return 1
+  if [[ -f $USER_FACETS/$id.md ]]; then
+    echo "$USER_FACETS/$id.md"
+  elif [[ -f $PROMPTS/facets/$id.md ]]; then
+    echo "$PROMPTS/facets/$id.md"
+  else
+    return 1
+  fi
+}
+
+# Frontmatter is an optional leading block fenced by "---" lines.
+facet_meta() {
+  awk -v key="$2" '
+    NR == 1 && $0 != "---" { exit }
+    NR > 1 && $0 == "---" { exit }
+    NR > 1 && index($0, key ":") == 1 { sub("^" key ":[ \t]*", ""); print; exit }
+  ' "$1"
+}
+
+facet_body() {
+  awk '
+    NR == 1 && $0 == "---" { fm = 1; next }
+    fm && $0 == "---" { fm = 0; next }
+    !fm { print }
+  ' "$1"
+}
+
+if [[ ${list_facets:-false} == true ]]; then
+  if [[ ${json:-false} != true ]]; then
+    facet_ids
+    exit 0
+  fi
+  while read -r id; do
+    file=$(facet_file "$id") || continue
+    name=$(facet_meta "$file" name)
+    jq -cn --arg id "$id" --arg name "${name:-${id^}}" --arg hint "$(facet_meta "$file" hint)" \
+      --arg glyph "$(facet_meta "$file" glyph)" --argjson custom "$([[ $file == "$USER_FACETS"/* ]] && echo true || echo false)" \
+      '{id: $id, name: $name, hint: $hint, glyph: $glyph, custom: $custom}'
+  done < <(facet_ids) | jq -cs .
+  exit 0
+fi
+
+facet_path=$(facet_file "$facet") || die "unknown facet '$facet' (try: $(facet_ids | paste -sd ' '))"
 
 # --- agent -----------------------------------------------------------------
 
@@ -118,7 +193,7 @@ fi
 # --- prompt ----------------------------------------------------------------
 
 system=$(cat "$PROMPTS/system.md")
-system+=$'\n\n'$(cat "$PROMPTS/facets/$facet.md")
+system+=$'\n\n'$(facet_body "$facet_path")
 
 if [[ $english == true ]]; then
   system+=$'\n\n## Language\n\nWrite the finished prompt in English, translating the author'"'"'s text if needed.'
