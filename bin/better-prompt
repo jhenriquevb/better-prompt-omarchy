@@ -180,7 +180,7 @@ run_plain() {
   local model=()
   mapfile -t model < <(model_args)
   case "$agent" in
-    codex) codex exec --skip-git-repo-check --sandbox read-only "${model[@]}" "$combined" 2>/dev/null ;;
+    codex) codex exec --skip-git-repo-check --sandbox read-only "${model[@]}" "$combined" ;;
     gemini) gemini "${model[@]}" -p "$combined" ;;
     opencode) opencode run "${model[@]}" "$combined" ;;
     crush) crush run "$combined" ;;
@@ -192,8 +192,48 @@ run_plain() {
   esac | plain_lines
 }
 
+login_hint() {
+  case "$agent" in
+    claude) echo "Run \`claude\` in a terminal once and sign in, then try again." ;;
+    codex) echo "Run \`codex login\` in a terminal, then try again." ;;
+    gemini) echo "Run \`gemini\` in a terminal once and sign in, then try again." ;;
+    opencode) echo "Run \`opencode auth login\` in a terminal, then try again." ;;
+    *) echo "Open $agent in a terminal and sign in, then try again." ;;
+  esac
+}
+
+# Agents speak to people at a terminal ("Please run /login"). Turn the errors
+# people actually hit into something that makes sense in a panel.
+explain_failure() {
+  local raw=$1 status=$2
+  local lower=${raw,,}
+
+  if [[ $lower =~ (not\ logged\ in|please\ run\ /login|log\ ?in\ required|unauthori[sz]ed|invalid\ api\ key|authentication|oauth\ token|401) ]]; then
+    echo "$agent is not signed in. $(login_hint)"
+  elif [[ $lower =~ (usage\ limit|hit\ your\ limit|rate\ limit|too\ many\ requests|quota|429) ]]; then
+    echo "$agent hit its usage limit. ${raw%%$'\n'*}"
+  elif [[ $lower =~ (enotfound|econnrefused|etimedout|network|could\ not\ resolve|connection\ (error|refused|reset)) ]]; then
+    echo "$agent could not reach its servers. Check your connection and try again."
+  elif [[ -n ${raw//[[:space:]]/} ]]; then
+    tail -n 3 <<<"${raw//better-prompt: /}"
+  else
+    echo "$agent stopped with exit code $status."
+  fi
+}
+
+# Runs the agent with its stderr captured, so failures can be explained.
 run_agent() {
-  if [[ $agent == claude ]]; then run_claude; else run_plain; fi
+  local status
+  if [[ $agent == claude ]]; then
+    run_claude 2>"$workdir/stderr"
+  else
+    run_plain 2>"$workdir/stderr"
+  fi
+  status=$?
+  if ((status != 0)); then
+    echo "better-prompt: $(explain_failure "$(cat "$workdir/stderr")" "$status")" >&2
+  fi
+  return "$status"
 }
 
 # Run in the background and wait, so a TERM from the shell (cancel) runs the
